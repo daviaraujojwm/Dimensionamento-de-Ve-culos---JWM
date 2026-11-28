@@ -748,11 +748,24 @@ def simular_empilhamento_3d(cargas_unitarias, veiculo, empilhavel=True):
     peso_max = veiculo["peso_max"]
     dim_v = sorted([comp_v, larg_v, alt_v])
 
-    itens = sorted(
-        cargas_unitarias,
-        key=lambda x: (-x["densidade"], -(x["comp"] * x["larg"]), -x["volume"])
-    )
+def simular_empilhamento_3d(cargas_unitarias, veiculo, empilhavel=True):
+    if not cargas_unitarias:
+        return [], 0, 0.0, 0.0, None
 
+    melhor = None
+
+    for estrategia in ("densidade", "volume", "base"):
+        resultado = _simular_empilhamento_3d_uma_estrategia(
+            cargas_unitarias, veiculo, empilhavel, estrategia
+        )
+
+        if melhor is None or resultado[1] > melhor[1]:
+            melhor = resultado
+
+        if resultado[1] == len(cargas_unitarias):
+            return resultado
+
+    return melhor
     posicoes = []
     pesos_posicionados = []
     peso_acum = 0.0
@@ -1213,6 +1226,15 @@ if calculou:
 
     else:
         st.subheader("🏆 Ranking e verificação dos cenários")
+
+        st.info(
+            "Estimativa geométrica baseada no cadastro de veículos e em uma heurística "
+            "de encaixe. A heurística pode não encontrar todas as disposições possíveis. "
+            "O cálculo não valida carga por eixo, estabilidade, amarração ou resistência "
+            "das embalagens. Confirme os limites da frota com a operação antes de "
+            "liberar um carregamento."
+        )
+        
         df_rank = df_res.copy()
         df_rank.insert(0, "Ranking", df_rank.index + 1)
         melhor = df_rank.iloc[0]
@@ -1289,11 +1311,58 @@ def render_simulacao_3d():
 
     melhor_veiculo = df_res.iloc[0]["Veículo"]
 
-    if " + " in melhor_veiculo:
-        st.warning(
-            "Simulação 3D para combos ainda não implementada. "
-            "O combo já foi validado pela distribuição de cargas."
-        )
+    if " + " in str(melhor_veiculo):
+        combo_3d = st.session_state.get("combo_3d")
+    
+        if not combo_3d:
+            st.warning("Dados do combo indisponíveis. Recalcule o dimensionamento.")
+            return
+    
+        for indice, (nome_veiculo, cargas_combo) in enumerate(
+            zip(combo_3d["veiculos"], combo_3d["cargas"]), start=1
+        ):
+            veic_combo = df_veiculos[
+                df_veiculos["Veículo"] == nome_veiculo
+            ].iloc[0]
+    
+            total_combo = int(sum(c["Quantidade"] for c in cargas_combo))
+            unidades_combo = reduzir_cargas_para_simulacao(
+                cargas_combo, total_combo
+            )
+    
+            pos_combo, caixas_combo, volume_combo, peso_combo, _ = (
+                simular_empilhamento_3d(
+                    unidades_combo, veic_combo, empilhavel
+                )
+            )
+    
+            if empilhavel:
+                ocupacao_combo = min(
+                    100, volume_combo / volume_veiculo(veic_combo) * 100
+                )
+                rotulo_combo = "volume"
+            else:
+                area_combo = sum(c * l for _, _, _, c, l, _ in pos_combo)
+                area_piso = veic_combo["comprimento"] * veic_combo["largura"]
+                ocupacao_combo = (
+                    min(100, area_combo / area_piso * 100) if area_piso else 0
+                )
+                rotulo_combo = "área do piso"
+    
+            st.markdown(f"#### Veículo {indice}: {nome_veiculo}")
+            st.caption(
+                f"Caixas: {caixas_combo} de {total_combo} | "
+                f"Ocupação ({rotulo_combo}): {ocupacao_combo:.1f}% | "
+                f"Peso: {peso_combo:,.2f} kg"
+            )
+    
+            fig_combo = criar_figura_veiculo_3d(
+                pos_combo, veic_combo, f"Veículo {indice}: {nome_veiculo}"
+            )
+            st.plotly_chart(
+                fig_combo, width="stretch", config={"responsive": True}
+            )
+    
         return
 
     veic = df_veiculos[df_veiculos["Veículo"] == melhor_veiculo].iloc[0]
@@ -1371,5 +1440,3 @@ if resultado_ok:
         file_name="dimensionamento_veiculos.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
-
-
