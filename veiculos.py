@@ -454,10 +454,15 @@ def validar_inputs(comp, larg, alt, peso, qtd=None):
     # Quantidade
     if qtd is not None:
         try:
-            if int(qtd) <= 0:
-                erros.append("Quantidade inválida")
-        except Exception:
-            erros.append("Quantidade inválida")
+            qtd_num = float(qtd)
+            if (
+                not math.isfinite(qtd_num)
+                or not qtd_num.is_integer()
+                or not 1 <= qtd_num <= 5000
+            ):
+                erros.append("Quantidade inválida: use um inteiro entre 1 e 5.000")
+        except (TypeError, ValueError, OverflowError):
+            erros.append("Quantidade inválida: use um inteiro entre 1 e 5.000")
     for nome, v in (("Comprimento", comp), ("Largura", larg), ("Altura", alt)):
         if v is not None and v > 30:
             erros.append(f"{nome} acima de 30 m — confira se não digitou em cm")
@@ -863,9 +868,25 @@ def gerar_combinacoes(df_testar, valor_total, peso_total, empilhavel, cargas):
     if sum(int(c["Quantidade"]) for c in cargas) <= 1:
         return pd.DataFrame()
 
+    unidades_combo = []
+    
+    for idx, carga in enumerate(cargas, start=1):
+        for _ in range(int(carga["Quantidade"])):
+            unidade = dict(carga)
+            unidade["Quantidade"] = 1
+    
+            comp = float(unidade["Comprimento (m)"])
+            larg = float(unidade["Largura (m)"])
+            alt = float(unidade["Altura (m)"])
+            peso = float(unidade["Peso unitário (kg)"])
+    
+            unidade["Volume total (m³)"] = comp * larg * alt
+            unidade["Peso total (kg)"] = peso
+            unidades_combo.append((idx, unidade))
+    
     cargas_ordenadas = sorted(
-        enumerate(cargas, start=1),
-        key=lambda t: -calcular_volume_carga(t[1], empilhavel)   # maiores primeiro
+        unidades_combo,
+        key=lambda item: -calcular_volume_carga(item[1], empilhavel)
     )
     veiculos = [v for _, v in df_testar.iterrows()]
     combos = []
@@ -886,15 +907,16 @@ def gerar_combinacoes(df_testar, valor_total, peso_total, empilhavel, cargas):
             aprov_peso = peso_total / (pmax1 + pmax2) * 100
             if aprov_vol > 100 or aprov_peso > 100 or max(aprov_vol, aprov_peso) < 15:
                 continue
-            aloc1, aloc2 = [], []
+            aloc1, aloc2 = {}, {}
             cargas_v1, cargas_v2 = [], []
             peso1 = peso2 = vol1 = vol2 = 0.0
             ok = True
 
             for idx, carga in cargas_ordenadas:
+                # Cada item de cargas_ordenadas deve representar uma unidade.
                 vol_c = calcular_volume_carga(carga, empilhavel)
                 peso_c = calcular_peso_carga(carga)
-
+            
                 pode1 = (
                     carga_cabe_no_veiculo(carga, v1, empilhavel)
                     and peso1 + peso_c <= pmax1
@@ -905,19 +927,22 @@ def gerar_combinacoes(df_testar, valor_total, peso_total, empilhavel, cargas):
                     and peso2 + peso_c <= pmax2
                     and vol2 + vol_c <= cap2
                 )
-
+            
                 if pode1 and (vol1 / cap1) <= (vol2 / cap2):
-                    aloc1.append(f"Carga {idx}")
+                    aloc1[idx] = aloc1.get(idx, 0) + 1
                     cargas_v1.append(dict(carga))
-                    peso1 += peso_c; vol1 += vol_c
+                    peso1 += peso_c
+                    vol1 += vol_c
                 elif pode2:
-                    aloc2.append(f"Carga {idx}")
+                    aloc2[idx] = aloc2.get(idx, 0) + 1
                     cargas_v2.append(dict(carga))
-                    peso2 += peso_c; vol2 += vol_c
+                    peso2 += peso_c
+                    vol2 += vol_c
                 elif pode1:
-                    aloc1.append(f"Carga {idx}")
+                    aloc1[idx] = aloc1.get(idx, 0) + 1
                     cargas_v1.append(dict(carga))
-                    peso1 += peso_c; vol1 += vol_c
+                    peso1 += peso_c
+                    vol1 += vol_c
                 else:
                     ok = False
                     break
@@ -930,13 +955,26 @@ def gerar_combinacoes(df_testar, valor_total, peso_total, empilhavel, cargas):
                 v1["custo"] + v2["custo"], custo_max=24
             )
 
+            descricao_aloc1 = ", ".join(
+                f"Carga {idx} ({qtd} un.)"
+                for idx, qtd in sorted(aloc1.items())
+            )
+            descricao_aloc2 = ", ".join(
+                f"Carga {idx} ({qtd} un.)"
+                for idx, qtd in sorted(aloc2.items())
+            )
+            
+            unidade_capacidade = "m³" if empilhavel else "m² de piso"
+            
             combos.append({
                 "Veículo": f'{v1["Veículo"]} + {v2["Veículo"]}',
                 "Status": "Viável",
                 "Motivo": (
                     f"Combo 100% viável. "
-                    f"{v1['Veículo']}: {', '.join(aloc1)} ({vol1:.2f} m³ / {peso1:.0f} kg). "
-                    f"{v2['Veículo']}: {', '.join(aloc2)} ({vol2:.2f} m³ / {peso2:.0f} kg)."
+                    f"{v1['Veículo']}: {descricao_aloc1} "
+                    f"({vol1:.2f} {unidade_capacidade} / {peso1:.0f} kg). "
+                    f"{v2['Veículo']}: {descricao_aloc2} "
+                    f"({vol2:.2f} {unidade_capacidade} / {peso2:.0f} kg)."
                 ),
                 "Cenário": "COMBO",
                 "Aproveitamento (%)": round(aprov_vol, 2),
