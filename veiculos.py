@@ -160,6 +160,7 @@ for k, v in {
     "mostrar_3d": False,
     "editor_v": 0,
     "cargas": [],
+    "combo_3d": None,
 }.items():
     st.session_state.setdefault(k, v)
 
@@ -520,7 +521,6 @@ if st.button("➕ Adicionar carga", disabled=not pode_adicionar):
         "Peso total (kg)": peso * qtd
     })
 
-    st.session_state.editor_v += 1
     st.rerun()
     
 # ============================
@@ -539,7 +539,7 @@ if st.session_state.cargas:
         df_cargas_edit,
         use_container_width=True,
         num_rows="dynamic",
-        key=f"editor_cargas_{st.session_state.editor_v}",   # versionada
+        key="editor_cargas",
         hide_index=True,
         column_config={
             "Volume total (m³)": st.column_config.NumberColumn(disabled=True),
@@ -601,7 +601,6 @@ if st.session_state.cargas:
                     })
 
                 st.session_state.cargas = novas_cargas
-                st.session_state.editor_v += 1
                 st.rerun()
 
             except Exception as e:
@@ -617,7 +616,6 @@ if st.session_state.cargas:
         )
         if st.button("❌ Excluir carga selecionada"):
             del st.session_state.cargas[linha_para_excluir]
-            st.session_state.editor_v += 1
             st.rerun()
 else:
     st.info("Nenhuma carga adicionada ainda.")
@@ -864,11 +862,6 @@ def _simular_empilhamento_3d_uma_estrategia(
         c * l * a for _, _, _, c, l, a in posicoes
     )
     centro_x = calcular_centro_massa(posicoes, pesos_posicionados)
-
-    return posicoes, len(posicoes), volume_usado, peso_acum, centro_x
-    posicoes = []
-    pesos_posicionados = []
-    peso_acum = 0.0
     livres = [(0.0, 0.0, 0.0, comp_v, larg_v, alt_v)]
 
     for item in itens:
@@ -1222,43 +1215,67 @@ def executar_calculo(cargas, df_veiculos, selecionados, empilhavel):
         df_combo = df_combo.sort_values("Score", ascending=False).reset_index(drop=True)
         combos_resultado = []
         combos_aprovados = 0
+        combo_3d_meta = None
+        
         for _, combo in df_combo.iterrows():
-            resultado_combo = combo.drop(labels=["_cargas_v1", "_cargas_v2"]).to_dict()
+            resultado_combo = combo.drop(
+                labels=["_cargas_v1", "_cargas_v2"]
+            ).to_dict()
+        
             if combos_aprovados >= MAX_CENARIOS_SIMULACAO:
                 resultado_combo["Status"] = "Não verificado"
                 resultado_combo["Motivo"] = (
-                    f"Não verificado por limite de desempenho. Alocação estimada: {combo['Motivo']}"
+                    f"Não verificado por limite de desempenho. "
+                    f"Alocação estimada: {combo['Motivo']}"
                 )
                 combos_resultado.append(resultado_combo)
                 continue
-
+        
             veiculo_1_nome, veiculo_2_nome = combo["Veículo"].split(" + ", 1)
-            veiculo_1 = df_testar[df_testar["Veículo"] == veiculo_1_nome].iloc[0]
-            veiculo_2 = df_testar[df_testar["Veículo"] == veiculo_2_nome].iloc[0]
+            veiculo_1 = df_testar[
+                df_testar["Veículo"] == veiculo_1_nome
+            ].iloc[0]
+            veiculo_2 = df_testar[
+                df_testar["Veículo"] == veiculo_2_nome
+            ].iloc[0]
+        
             cargas_1 = combo["_cargas_v1"]
             cargas_2 = combo["_cargas_v2"]
+        
             unidades_1 = reduzir_cargas_para_simulacao(
                 cargas_1, sum(int(c["Quantidade"]) for c in cargas_1)
             )
             unidades_2 = reduzir_cargas_para_simulacao(
                 cargas_2, sum(int(c["Quantidade"]) for c in cargas_2)
             )
+        
             _, alocadas_1, _, _, _ = simular_empilhamento_3d(
                 unidades_1, veiculo_1, empilhavel
             )
             _, alocadas_2, _, _, _ = simular_empilhamento_3d(
                 unidades_2, veiculo_2, empilhavel
             )
+        
             if alocadas_1 < len(unidades_1) or alocadas_2 < len(unidades_2):
                 continue
-
+        
+            if combo_3d_meta is None:
+                combo_3d_meta = {
+                    "veiculos": [veiculo_1_nome, veiculo_2_nome],
+                    "cargas": [cargas_1, cargas_2],
+                }
+        
             combos_aprovados += 1
             combos_resultado.append(resultado_combo)
 
         if combos_resultado:
             df_verificados = pd.DataFrame(combos_resultado)
             df_verificados = df_verificados.sort_values("Score", ascending=False).reset_index(drop=True)
-            return df_verificados.reindex(columns=COLUNAS_RESULTADO), {"cenario": "COMBO", "descartados": df_descartados}
+            return df_verificados.reindex(columns=COLUNAS_RESULTADO), {
+                "cenario": "COMBO",
+                "descartados": df_descartados,
+                "combo_3d": combo_3d_meta,
+            }
 
     return pd.DataFrame([{
         "Veículo": "Nenhum",
@@ -1292,6 +1309,7 @@ if st.button("🚀 Calcular Dimensionamento", disabled=not st.session_state.carg
         st.session_state.df_result = limpar_dataframe(df_result)
         st.session_state.cenario = meta.get("cenario")
         st.session_state.descartados = meta.get("descartados")
+        st.session_state.combo_3d = meta.get("combo_3d")
         st.session_state.assinatura_calculo = assinatura_atual()
         st.session_state.mostrar_3d = False
 
@@ -1404,6 +1422,38 @@ def criar_mesh_caixas(posicoes, cores):
         facecolor=facecolors, opacity=0.5, flatshading=True, showscale=False,
     )
 
+def criar_figura_veiculo_3d(posicoes, veic, titulo):
+    fig = go.Figure()
+
+    mesh = criar_mesh_caixas(
+        posicoes,
+        ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728"],
+    )
+    if mesh is not None:
+        fig.add_trace(mesh)
+
+    comprimento = float(veic["comprimento"])
+    largura = float(veic["largura"])
+    altura = float(veic["altura"])
+
+    fig.add_trace(go.Scatter3d(
+        x=[0, comprimento, comprimento, 0, 0, comprimento, comprimento, 0],
+        y=[0, 0, largura, largura, 0, 0, largura, largura],
+        z=[0, 0, 0, 0, altura, altura, altura, altura],
+        mode="markers",
+        marker=dict(size=2, color="gray", opacity=0.05),
+        showlegend=False,
+    ))
+
+    fig.update_layout(
+        title=titulo,
+        scene=dict(
+            aspectmode="manual",
+            aspectratio=dict(x=comprimento, y=largura, z=altura),
+        ),
+        height=700,
+    )
+    return fig
 
 def render_simulacao_3d():
     if not resultado_ok:
