@@ -1325,6 +1325,13 @@ if calculou:
                 f"O aproveitamento do limite de peso é "
                 f"**{float(melhor['Aproveitamento Peso (%)']):.2f}%**."
             )
+            
+            if float(melhor["Aproveitamento Peso (%)"]) >= 100:
+                st.warning(
+                    "A carga atingiu 100% do limite de peso cadastrado. "
+                    "O sistema não aplica margem para variação de pesagem nem valida carga por eixo. "
+                    "Confirme os limites aplicáveis antes de liberar o carregamento."
+                )
         
         st.write(f"Pontuação do ranking: **{float(melhor['Score']):.2f} / 100**")
 
@@ -1334,6 +1341,10 @@ if calculou:
             return [""] * len(row)
 
         st.dataframe(df_rank.style.apply(destacar, axis=1), use_container_width=True)
+        st.caption(
+            "No ranking, o aproveitamento usa a capacidade estimada após os fatores cadastrados. "
+            "No gráfico 3D, a ocupação usa as dimensões brutas do veículo; por isso os percentuais podem divergir."
+        )
 
         desc = st.session_state.descartados
         if isinstance(desc, pd.DataFrame) and not desc.empty:
@@ -1404,6 +1415,21 @@ def criar_figura_veiculo_3d(posicoes, veic, titulo):
     )
     return fig
 
+def mostrar_centro_carga(centro_x, comprimento):
+    if centro_x is None or comprimento <= 0:
+        return
+
+    centro_pct = centro_x / comprimento * 100
+    st.caption(
+        f"Centro longitudinal da carga: x = {centro_x:.2f} m "
+        f"({centro_pct:.1f}% do comprimento, a partir da origem do gráfico)."
+    )
+    st.info(
+        "Essa posição é apenas o centro da carga no comprimento do baú. "
+        "O modelo não conhece a posição e a capacidade dos eixos e não valida "
+        "distribuição por eixo, estabilidade ou liberação operacional."
+    )
+
 def render_simulacao_3d():
     if not resultado_ok:
         return
@@ -1429,7 +1455,7 @@ def render_simulacao_3d():
                 cargas_combo, total_combo
             )
     
-            pos_combo, caixas_combo, volume_combo, peso_combo, _ = (
+            pos_combo, caixas_combo, volume_combo, peso_combo = (
                 simular_empilhamento_3d(
                     unidades_combo, veic_combo, empilhavel
                 )
@@ -1454,7 +1480,12 @@ def render_simulacao_3d():
                 f"Ocupação ({rotulo_combo}): {ocupacao_combo:.1f}% | "
                 f"Peso: {peso_combo:,.2f} kg"
             )
-    
+            
+            mostrar_centro_carga(
+                centro_combo,
+                float(veic_combo["comprimento"]),
+            )
+            
             fig_combo = criar_figura_veiculo_3d(
                 pos_combo, veic_combo, f"Veículo {indice}: {nome_veiculo}"
             )
@@ -1505,12 +1536,10 @@ def render_simulacao_3d():
     st.write(f"Caixas alocadas: **{caixas}** de {qtd_total_real}")
     st.write(f"{rotulo_ocup}: **{ocupacao:.2f}%**")
     st.write(f"Peso carregado: **{peso_usado:,.2f} kg**")
-    if centro_x is not None and veic["comprimento"] > 0:
-        centro_pct = centro_x / veic["comprimento"] * 100
-        st.caption(
-            f"Centro de carga ponderado pelo peso: x = {centro_x:.2f} m "
-            f"({centro_pct:.1f}% do comprimento, origem do gráfico)."
-        )
+    mostrar_centro_carga(
+        centro_x,
+        float(veic["comprimento"]),
+    )
     if caixas < qtd_simulada:
         st.error("⚠ Nem todas as caixas couberam.")
     else:
