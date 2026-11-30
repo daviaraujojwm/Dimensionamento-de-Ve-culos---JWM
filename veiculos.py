@@ -862,54 +862,7 @@ def _simular_empilhamento_3d_uma_estrategia(
         c * l * a for _, _, _, c, l, a in posicoes
     )
     centro_x = calcular_centro_massa(posicoes, pesos_posicionados)
-    livres = [(0.0, 0.0, 0.0, comp_v, larg_v, alt_v)]
 
-    for item in itens:
-        dim_i = sorted([item["comp"], item["larg"], item["alt"]])
-        if any(c > v + EPS for c, v in zip(dim_i, dim_v)):
-            continue
-        if item["peso"] <= 0 or peso_acum + item["peso"] > peso_max:
-            continue
-
-        if empilhavel:
-            orientacoes = sorted(
-                {tuple(round(d, 4) for d in p)
-                 for p in permutations((item["comp"], item["larg"], item["alt"]))},
-                key=lambda o: o[2]
-            )
-        else:
-            # sem empilhar: a altura da caixa fica em pé, só gira no piso
-            orientacoes = list({
-                (round(item["comp"], 4), round(item["larg"], 4), round(item["alt"], 4)),
-                (round(item["larg"], 4), round(item["comp"], 4), round(item["alt"], 4)),
-            })
-
-        livres.sort(key=lambda s: (s[2], s[0], s[1]))
-
-        colocado = False
-        for idx, (sx, sy, sz, sc, sl, sa) in enumerate(livres):
-            for co, lo, ao in orientacoes:
-                if co <= sc + EPS and lo <= sl + EPS and ao <= sa + EPS:
-                    posicoes.append((sx, sy, sz, co, lo, ao))
-                    pesos_posicionados.append(float(item["peso"]))
-                    peso_acum += item["peso"]
-                    livres.pop(idx)
-                    livres += [
-                        (sx + co, sy, sz, sc - co, sl, sa),        # lateral
-                        (sx, sy + lo, sz, co, sl - lo, sa),        # frontal
-                    ]
-                    if empilhavel:                                  # só abre espaço em cima se permitido
-                        livres.append((sx, sy, sz + ao, co, lo, sa - ao))
-                    livres = [s for s in livres if s[3] > EPS and s[4] > EPS and s[5] > EPS]
-                    if len(livres) > 1500:
-                        livres = sorted(livres, key=lambda s: s[3]*s[4]*s[5], reverse=True)[:1500]
-                    colocado = True
-                    break
-            if colocado:
-                break
-
-    volume_usado = sum(c * l * a for _, _, _, c, l, a in posicoes)
-    centro_x = calcular_centro_massa(posicoes, pesos_posicionados)
     return posicoes, len(posicoes), volume_usado, peso_acum, centro_x
 
 def calcular_volume_carga(carga, empilhavel=True):
