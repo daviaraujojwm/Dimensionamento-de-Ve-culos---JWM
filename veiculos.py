@@ -1517,14 +1517,29 @@ def render_simulacao_3d():
 
     veic = df_veiculos[df_veiculos["Veículo"] == melhor_veiculo].iloc[0]
     cargas = st.session_state.cargas
-
-    qtd_total_real = int(sum(c["Quantidade"] for c in cargas))
-    cargas_unitarias = reduzir_cargas_para_simulacao(cargas, qtd_total_real)
+    qtd_total_real = int(sum(int(c["Quantidade"]) for c in cargas))
+    cargas_unitarias = reduzir_cargas_para_simulacao(
+        cargas, qtd_total_real
+    )
     qtd_simulada = len(cargas_unitarias)
-
+    
+    if qtd_simulada != qtd_total_real:
+        st.error(
+            f"Inconsistência: foram preparadas {qtd_simulada} caixas "
+            f"para uma carga de {qtd_total_real}."
+        )
+        return
+    
     posicoes, caixas, volume_usado, peso_usado, centro_x = simular_empilhamento_3d(
         cargas_unitarias, veic, empilhavel
     )
+    
+    if caixas > qtd_simulada or caixas != len(posicoes):
+        st.error(
+            f"Inconsistência na simulação: {caixas} caixas alocadas, "
+            f"mas somente {qtd_simulada} foram enviadas."
+        )
+        return
 
     if empilhavel:
         ocupacao = min(100, volume_usado / volume_veiculo(veic) * 100)
