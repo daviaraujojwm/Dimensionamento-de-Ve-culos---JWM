@@ -158,9 +158,7 @@ for k, v in {
     "descartados": None,
     "assinatura_calculo": None,
     "mostrar_3d": False,
-    "editor_v": 0,
     "cargas": [],
-    "combo_3d": None,
 }.items():
     st.session_state.setdefault(k, v)
 
@@ -533,11 +531,9 @@ if st.session_state.cargas:
 
     df_cargas_edit = pd.DataFrame(st.session_state.cargas)
 
-    st.session_state.setdefault("editor_v", 0)
-    
     df_editado = st.data_editor(
         df_cargas_edit,
-        use_container_width=True,
+        width="stretch",
         num_rows="dynamic",
         key="editor_cargas",
         hide_index=True,
